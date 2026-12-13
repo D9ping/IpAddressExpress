@@ -388,10 +388,10 @@ char * download_ipaddr_ipservice(char *ipaddr, const char *urlipservice, sqlite3
         curl_easy_setopt(curlsession, CURLOPT_SSLVERSION, CURL_SSLVERSION_TLSv1_2);
         if (!unsafehttp) {
                 // Only allow https to be used.
-                curl_easy_setopt(curlsession, CURLOPT_PROTOCOLS, CURLPROTO_HTTPS);
+                curl_easy_setopt(curlsession, CURLOPT_PROTOCOLS_STR, CURLPROTO_HTTPS);
         } else {
                 // Allow https and unsafe http.
-                curl_easy_setopt(curlsession, CURLOPT_PROTOCOLS,
+                curl_easy_setopt(curlsession, CURLOPT_PROTOCOLS_STR,
                                  CURLPROTO_HTTPS | CURLPROTO_HTTP);
         }
 
