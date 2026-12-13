@@ -444,6 +444,9 @@ char * download_ipaddr_ipservice(char *ipaddr, const char *urlipservice, sqlite3
         // Check the filelength of the downloaded file.
         fclose(fpdownload);
         fpdownload = fopen(downloadtempfilepath, "r");
+        if (fpdownload == NULL) {
+                exit(EXIT_FAILURE);
+        }
         fseek(fpdownload, 0L, SEEK_END);
         unsigned long long int downloadedfilesize = ftell(fpdownload);
         fclose(fpdownload);
