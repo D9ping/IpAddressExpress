@@ -383,6 +383,7 @@ char * download_ipaddr_ipservice(char *ipaddr, const char *urlipservice, sqlite3
         //curl_easy_setopt(curlsession, CURLOPT_TCP_FASTOPEN, 0L);
         // Resolve host name using IPv4-names only
         curl_easy_setopt(curlsession, CURLOPT_IPRESOLVE, CURL_IPRESOLVE_V4);
+        curl_easy_setopt(curlsession, CURLOPT_MAXFILESIZE_LARGE, 255L);
         // Only support TLS 1.2 and later only.
         curl_easy_setopt(curlsession, CURLOPT_SSLVERSION, CURL_SSLVERSION_TLSv1_2);
         if (!unsafehttp) {
@@ -422,6 +423,7 @@ char * download_ipaddr_ipservice(char *ipaddr, const char *urlipservice, sqlite3
                 case CURLE_REMOTE_ACCESS_DENIED:
                 case CURLE_URL_MALFORMAT:
                 case CURLE_REMOTE_FILE_NOT_FOUND:
+                case CURLE_FILESIZE_EXCEEDED:
                 case CURLE_SSL_CACERT:
                         update_disabled_ipsevice(db, urlnr, true);
                         break;
