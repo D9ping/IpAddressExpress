@@ -33,7 +33,7 @@ int update_disabled_ipsevice(sqlite3 *db, int urlnr, bool addtimestamp);
 
 void get_disabled_ipservices(sqlite3 *db, int urlnrs_avoid[], bool verbosemode);
 
-const int get_priority_ipservice(sqlite3 *db, int urlnr);
+int get_priority_ipservice(sqlite3 *db, int urlnr);
 
 void get_urlnrs_ipservices(sqlite3 *db, int urlnrs[], int disabled, int allowedprotocoltypes);
 

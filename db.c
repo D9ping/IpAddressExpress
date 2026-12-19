@@ -148,9 +148,10 @@ int get_count_available_ipservices(sqlite3 *db, int allowedprotocoltypes)
  * Get the url for a ipservice number.
  * @param urlnr The ipservice number to get the url from.
  */
-const char * get_url_ipservice(sqlite3 *db, int urlnr)
+char * get_url_ipservice(sqlite3 *db, int urlnr)
 {
-        const char *url;
+        //const char *url;
+        const unsigned char *url;
         char *urlipservice;
         int sizeurlipservice = MAXLENURL * sizeof(char);
         urlipservice = malloc(sizeurlipservice);
@@ -164,10 +165,10 @@ const char * get_url_ipservice(sqlite3 *db, int urlnr)
         if (sqlite3_step(stmt) == SQLITE_ROW) {
                 url = sqlite3_column_text(stmt, 0);
         } else {
-                url = "";
+                return "";
         }
 
-        strcpy(urlipservice, url);
+        memcpy(urlipservice, url, sizeurlipservice);
         sqlite3_finalize(stmt);
         return urlipservice;
 }
@@ -213,7 +214,7 @@ int update_disabled_ipsevice(sqlite3 *db, int urlnr, bool addtimestamp)
  * Get the priority of a ipservice.
  * @param urlnr The ipservice to get the priority from.
  */
-const int get_priority_ipservice(sqlite3 *db, int urlnr)
+int get_priority_ipservice(sqlite3 *db, int urlnr)
 {
         int priority = -1;
         sqlite3_stmt *stmt = NULL;
@@ -337,7 +338,7 @@ char * get_config_value_str(sqlite3 *db, char * name)
         int configstrlen = MAXLENCONFIGSTR * sizeof(char);
         char *configvaluestr;
         configvaluestr = malloc(configstrlen);
-        const char * value_str;
+        const unsigned char * value_str;
         sqlite3_stmt *stmt = NULL;
         sqlite3_prepare_v2(db,
                            "SELECT `valuestr` FROM `config` \
@@ -351,7 +352,8 @@ char * get_config_value_str(sqlite3 *db, char * name)
                 break;
         }
 
-        strcpy(configvaluestr, value_str);
+        //strcpy(configvaluestr, value_str);
+        memcpy(configvaluestr, value_str, configstrlen);
         sqlite3_finalize(stmt);
         return configvaluestr;
 }

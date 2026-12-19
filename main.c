@@ -1,5 +1,5 @@
 /***************************************************************************
- *    Copyright (C) 2018-2020 D9ping
+ *    Copyright (C) 2018-2026 D9ping
  *
  * IpAddressExpress is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -68,8 +68,8 @@ struct Settings {
  */
 char * get_current_time_str(char *iso8601timebuf)
 {
-        time_t rawtime;
         struct tm * timeinfo;
+        time_t rawtime;
         time(&rawtime);
         timeinfo = localtime(&rawtime);
         strftime(iso8601timebuf, 20, "%Y-%m-%d %H:%M:%S", timeinfo);
@@ -121,9 +121,15 @@ void print_detected_difference(char * ipaddrnow, char * ipaddrconfirm, const cha
  */
 int is_valid_ipv4_addr(char *ipv4addr)
 {
+        if (!ipv4addr || strlen(ipv4addr) > 15) { // Max "255.255.255.255\0" = 16 chars
+                return 0;
+        }
+
         struct sockaddr_in sa;
+        // inet_pton returns bytes parsed (usually 4 or 5 for IPv4), or -1 on error
         int result = inet_pton(AF_INET, ipv4addr, &(sa.sin_addr));
-        return result;
+        return (result > 0) ? 1 : 0;
+        //return result;
 }
 
 /**
@@ -224,11 +230,12 @@ int get_new_random_urlnr(sqlite3 *db, bool unsafehttp, bool unsafedns, bool verb
 /**
  * Strip everything in the character array from the new line character till the end
  * of the array. So str does not contain any new line character anymore.
+ * Tabs are ignore.
  */
 void strip_on_newlinechar(char *str, int strlength)
 {
         for (int i = 0; i < strlength; ++i) {
-                if (str[i] == '\n') {
+                if (str[i] == '\n' || str[i] == '\r') {
                         // Added null character here so it's shorter just before first line feed.
                         str[i] = '\0';
                         return;
@@ -237,38 +244,40 @@ void strip_on_newlinechar(char *str, int strlength)
 }
 
 /**
- * Read a text file with ip address.
- * @return A character array with the ip address without a newline character.
+ * In-memory buffer for the downloaded public ip address response.
  */
-char * read_file_ipaddr(char *filepathip, bool silentmode)
+struct MemoryBuffer {
+        char *data;
+        size_t size;
+        bool too_big;
+};
+
+/**
+ * Write callback for libcurl that appends the response body to a memory buffer.
+ * Aborts the transfer as soon as the response grows beyond MAXSIZEIPADDRDOWNLOAD
+ * bytes, so an oversized or malicious response can not exhaust memory or disk.
+ * @return The number of bytes handled, or 0 to abort the transfer.
+ */
+size_t write_memory_cb(void *contents, size_t size, size_t nmemb, void *userp)
 {
-        size_t len = 0;
-        ssize_t bytesread;
-        FILE *fpfileip;
-        fpfileip = fopen(filepathip, "r");
-        if (fpfileip == NULL) {
-                if (!silentmode) {
-                        print_dt_error("Error: Could not get public ip address from file.\n");
-                }
+        size_t realsize = size * nmemb;
+        struct MemoryBuffer *mem = (struct MemoryBuffer *) userp;
 
-                exit(EXIT_FAILURE);
+        if (mem->size + realsize > MAXSIZEIPADDRDOWNLOAD) {
+                mem->too_big = true;
+                return 0;
         }
 
-        char *ipaddrstr;
-        bytesread = getline(&ipaddrstr, &len, fpfileip);
-        // A hex text full out written IPv6 address is 34 characters +1 for null character.
-        if (bytesread > IPV6_TEXT_LENGTH) {
-                fclose(fpfileip);
-                if (!silentmode) {
-                        print_dt_error("Error: response server too long.\n");
-                }
-
-                exit(EXIT_FAILURE);
+        char *ptr = realloc(mem->data, mem->size + realsize + 1);
+        if (ptr == NULL) {
+                return 0;
         }
 
-        fclose(fpfileip);
-        strip_on_newlinechar(ipaddrstr, bytesread);
-        return ipaddrstr;
+        mem->data = ptr;
+        memcpy(mem->data + mem->size, contents, realsize);
+        mem->size += realsize;
+        mem->data[mem->size] = '\0';
+        return realsize;
 }
 
 /**
@@ -276,6 +285,11 @@ char * read_file_ipaddr(char *filepathip, bool silentmode)
  */
 void parse_httpcode_status(int httpcode, sqlite3 *db, int urlnr)
 {
+        if (httpcode < 0 || httpcode >= 1000) {
+                print_dt_error("Warning: invalid HTTP status code received.\n");
+                exit(EXIT_FAILURE);
+        }
+
         char errmsg[128];
         int cw;
         switch (httpcode) {
@@ -334,16 +348,10 @@ void parse_httpcode_status(int httpcode, sqlite3 *db, int urlnr)
  * Download the ip address from a ipservice.
  * @return ip address
  */
-char * download_ipaddr_ipservice(char *ipaddr, const char *urlipservice, sqlite3 *db, int urlnr,
+char * download_ipaddr_ipservice(const char *urlipservice, sqlite3 *db, int urlnr,
                                  bool unsafehttp, bool silentmode, int * httpcodestatus)
 {
-        //char * downloadtempfilepath;
-        char * downloadtempfilepath = malloc(16 * sizeof(char));
-        downloadtempfilepath = "/tmp/tempip.txt";
-        FILE *fpdownload;
-        // mode w+: truncates the file to zero length if it exists,
-        // otherwise creates a file if it does not exist.
-        fpdownload = fopen(downloadtempfilepath, "w+");
+        struct MemoryBuffer buf = { NULL, 0, false };
         curl_global_init(CURL_GLOBAL_DEFAULT);
         CURL * curlsession = curl_easy_init();
         if (!curlsession || curlsession == NULL) {
@@ -352,14 +360,14 @@ char * download_ipaddr_ipservice(char *ipaddr, const char *urlipservice, sqlite3
                 }
 
                 curl_easy_cleanup(curlsession);
-                fclose(fpdownload);
                 exit(EXIT_FAILURE);
         }
 
         curl_easy_setopt(curlsession, CURLOPT_URL, urlipservice);
         curl_easy_setopt(curlsession, CURLOPT_HTTPGET, 1L);
-        // Write to fpdownload
-        curl_easy_setopt(curlsession, CURLOPT_WRITEDATA, fpdownload);
+        // Write the response body into memory.
+        curl_easy_setopt(curlsession, CURLOPT_WRITEFUNCTION, write_memory_cb);
+        curl_easy_setopt(curlsession, CURLOPT_WRITEDATA, &buf);
         // Default 300s, changed to max. 90 seconds to connect
         curl_easy_setopt(curlsession, CURLOPT_CONNECTTIMEOUT, 90L);
         // Default timeout is 0/never. changed to 90 seconds
@@ -388,18 +396,20 @@ char * download_ipaddr_ipservice(char *ipaddr, const char *urlipservice, sqlite3
         curl_easy_setopt(curlsession, CURLOPT_SSLVERSION, CURL_SSLVERSION_TLSv1_2);
         if (!unsafehttp) {
                 // Only allow https to be used.
-                curl_easy_setopt(curlsession, CURLOPT_PROTOCOLS_STR, CURLPROTO_HTTPS);
+                curl_easy_setopt(curlsession, CURLOPT_PROTOCOLS_STR, "https");
         } else {
                 // Allow https and unsafe http.
-                curl_easy_setopt(curlsession, CURLOPT_PROTOCOLS_STR,
-                                 CURLPROTO_HTTPS | CURLPROTO_HTTP);
+                curl_easy_setopt(curlsession,
+                                 CURLOPT_PROTOCOLS_STR,
+                                 "https,http");
         }
 
         char useragent[128];
-        strcpy(useragent, PROGRAMNAME);
-        strcat(useragent, "/");
-        strcat(useragent, PROGRAMVERSION);
-        strcat(useragent, PROGRAMWEBSITE);
+        snprintf(useragent, sizeof(useragent), "%s/%s%s", PROGRAMNAME, PROGRAMVERSION, PROGRAMWEBSITE);
+        //strcpy(useragent, PROGRAMNAME);
+        //strcat(useragent, "/");
+        //strcat(useragent, PROGRAMVERSION);
+        //strcat(useragent, PROGRAMWEBSITE);
         curl_easy_setopt(curlsession, CURLOPT_USERAGENT, useragent);
         // Perform the request, res will get the return code
         CURLcode res;
@@ -407,17 +417,23 @@ char * download_ipaddr_ipservice(char *ipaddr, const char *urlipservice, sqlite3
         // Check for errors
         if (res != CURLE_OK) {
                 if (!silentmode) {
-                char curlErr[1024];
-                int cw;
-                snprintf(curlErr,
-                         1024,
-                         "Error: %s (urlnr = %d)\n",
-                        curl_easy_strerror(res), urlnr);
+                        char curlErr[1024];
+                        if (res == CURLE_WRITE_ERROR && buf.too_big) {
+                                snprintf(curlErr,
+                                         1024,
+                                         "Error: response ip service(urlnr = %d) too big.\n",
+                                         urlnr);
+                        } else {
+                                snprintf(curlErr,
+                                         1024,
+                                         "Error: %s (urlnr = %d)\n",
+                                         curl_easy_strerror(res), urlnr);
+                        }
                         print_dt_error(curlErr);
                 }
 
                 curl_easy_cleanup(curlsession);
-                fclose(fpdownload);
+                free(buf.data);
                 switch (res) {
                 case CURLE_TOO_MANY_REDIRECTS:
                 case CURLE_REMOTE_ACCESS_DENIED:
@@ -427,29 +443,26 @@ char * download_ipaddr_ipservice(char *ipaddr, const char *urlipservice, sqlite3
                 case CURLE_SSL_CACERT:
                         update_disabled_ipsevice(db, urlnr, true);
                         break;
-                default:
+                default:;
+                        //if (!settings.silentmode) {
+                                char curlErr[1024];
+                                snprintf(curlErr, 1024, "Error: %s (urlnr = %d)\n", 
+                                         curl_easy_strerror(res), urlnr);
+                                print_dt_error(curlErr);
+                        //}
                         // CURLE_OPERATION_TIMEDOUT, CURLE_GOT_NOTHING, CURLE_READ_ERROR, CURLE_RECV_ERROR,
                         // CURLE_COULDNT_CONNECT, CURLE_COULDNT_RESOLVE_HOST, CURLE_COULDNT_RESOLVE_PROXY,
                         // CURLE_WRITE_ERROR
                         update_disabled_ipsevice(db, urlnr, true);
                         break;
-                }
+                } // end: switch
 
                 exit(EXIT_FAILURE);
-        }
+        } // end: res != CURLE_OK
 
+        // Only reach here if curl succeeded:
         int httpcode = 0;
         curl_easy_getinfo(curlsession, CURLINFO_RESPONSE_CODE, &httpcode);
-
-        // Check the filelength of the downloaded file.
-        fclose(fpdownload);
-        fpdownload = fopen(downloadtempfilepath, "r");
-        if (fpdownload == NULL) {
-                exit(EXIT_FAILURE);
-        }
-        fseek(fpdownload, 0L, SEEK_END);
-        unsigned long long int downloadedfilesize = ftell(fpdownload);
-        fclose(fpdownload);
 
         // Cleanup curl.
         curl_easy_cleanup(curlsession);
@@ -457,13 +470,14 @@ char * download_ipaddr_ipservice(char *ipaddr, const char *urlipservice, sqlite3
         // Set HTTP status code.
         *httpcodestatus = httpcode;
 
-        // Check filesize
-        if (downloadedfilesize == 0) {
+        // Check response size
+        if (buf.size == 0) {
+                free(buf.data);
                 if (!silentmode) {
                         char emptyFileErr[128];
                         snprintf(emptyFileErr,
                                  128,
-                                 "Error: downloaded file is empty(urlnr = %d).\n",
+                                 "Error: downloaded response is empty(urlnr = %d).\n",
                                  urlnr);
                         print_dt_error(emptyFileErr);
                 }
@@ -471,24 +485,27 @@ char * download_ipaddr_ipservice(char *ipaddr, const char *urlipservice, sqlite3
                 // Temporary disable
                 update_disabled_ipsevice(db, urlnr, true);
                 exit(EXIT_FAILURE);
-        } else if (downloadedfilesize > MAXSIZEIPADDRDOWNLOAD) {
-                // Did not return only an ip address.
-                if (!silentmode) {
-                        char responseTooBigErr[128];
-                        snprintf(responseTooBigErr,
-                                 128,
-                                 "Error: response ip service(urlnr = %d) too big.\n",
-                                 urlnr);
-                        print_dt_error(responseTooBigErr);
-                }
-
-                // Temporary disable
-                update_disabled_ipsevice(db, urlnr, true);
-                exit(EXIT_FAILURE);
         }
 
-        ipaddr = read_file_ipaddr(downloadtempfilepath, silentmode);
-        return ipaddr;
+        // Check not empty
+        if (!buf.data || buf.size == 0) {
+            //if (!settings.silentmode) {
+                print_dt_error("Error: IP service returned empty/invalid response.\n");
+            //}
+            free(buf.data); // Safe to free NULL
+            exit(EXIT_FAILURE);
+        }
+
+        /*
+        if (!silentmode) {
+                printf("Debug: Raw IP response length=%zu | Bytes: %s\n", 
+                       buf.size,
+                       buf.data);
+        }
+        */
+        // Strip a trailing newline, if any, and hand ownership to the caller.
+        strip_on_newlinechar(buf.data, (int) buf.size);
+        return buf.data;
 }
 
 
@@ -694,11 +711,13 @@ int main(int argc, char **argv)
         if (settings.showlastrun) {
                 char *lastrundt;
                 lastrundt = get_config_value_str(db, CONFIGNAMELASTRUNDT);
-                if (settings.verbosemode) {
-                        printf("Last run on: ");
+                printf("Last run on: ");
+                if (!lastrundt) {
+                        printf("never\n");
+                } else {
+                        printf("%s\n", lastrundt);
                 }
 
-                printf("%s\n", lastrundt);
                 exit(EXIT_SUCCESS);
         }
 
@@ -718,16 +737,33 @@ int main(int argc, char **argv)
                 printf("Using %s for getting public IPv4 address.\n", urlipservice);
         }
 
-        int httpcodestatus = 0;
-        char * ipaddrnow;  // FIXME: uninitialized variable ipaddrnow
-        ipaddrnow = download_ipaddr_ipservice(ipaddrnow,
-                                              urlipservice,
+        int httpcodestatus = -1;
+        char * ipaddrnow;
+        ipaddrnow = download_ipaddr_ipservice(urlipservice,
                                               db,
                                               urlnr,
                                               settings.unsafehttp,
                                               settings.silentmode,
                                               &httpcodestatus);
+        if (!ipaddrnow) {
+            if (!settings.silentmode) {
+                print_dt_error("Error: ip address service returned NULL.\n");
+            }
+
+            free(ipaddrnow);
+            exit(EXIT_FAILURE);
+        }
+
+        //printf("Debug: Http %d statuscode.\n", httpcodestatus);
         parse_httpcode_status(httpcodestatus, db, urlnr);
+        // Guard against NULL/empty buffer from curl
+        if (!ipaddrnow || strlen(ipaddrnow) == 0) {
+            if (!settings.silentmode) {
+                print_dt_error("Error: IP service still returned NULL or empty address.\n");
+            }
+            exit(EXIT_FAILURE);
+        }
+
         if (is_valid_ipv4_addr(ipaddrnow) != 1) {
                 free(ipaddrnow);
                 if (!settings.silentmode) {
@@ -755,14 +791,22 @@ int main(int argc, char **argv)
                 }
 
                 int httpcodeconfirm = -1;
-                // FIXME: uninitialized variable ipaddrconfirm
-                ipaddrconfirm = download_ipaddr_ipservice(ipaddrconfirm,
-                                                          confirmurl,
+                ipaddrconfirm = download_ipaddr_ipservice(confirmurl,
                                                           db,
                                                           urlnr,
                                                           settings.unsafehttp,
                                                           settings.silentmode,
                                                           &httpcodeconfirm);
+
+                if (!ipaddrconfirm) {
+                    if (!settings.silentmode) {
+                        print_dt_error("Error: confirm ip address service returned NULL.\n");
+                    }
+
+                    free(ipaddrconfirm);
+                    exit(EXIT_FAILURE);
+                }
+
                 parse_httpcode_status(httpcodeconfirm, db, urlnr);
                 if (is_valid_ipv4_addr(ipaddrconfirm) != 1) {
                         free(ipaddrconfirm);
@@ -788,6 +832,14 @@ int main(int argc, char **argv)
         if (settings.savelastrun) {
                 char * lastrundt = malloc(20 * sizeof(char));
                 lastrundt = get_current_time_str(lastrundt);
+                if (!lastrundt) {
+                        if (!settings.silentmode) {
+                                print_dt_error("Error: failed to allocate memory for timestamp.\n");
+                        }
+                        free(lastrundt);
+                        exit(EXIT_FAILURE);
+                }
+
                 if (is_config_exists(db, CONFIGNAMELASTRUNDT)) {
                         update_config_value_str(db, CONFIGNAMELASTRUNDT, lastrundt, settings.verbosemode);
                 } else {
@@ -821,14 +873,23 @@ int main(int argc, char **argv)
 
                         char *ipaddrconfirmchange;
                         int httpcodeconfirmchange = -2;
-                        // FIXME: uninitialized variable ipaddrconfirmchange
-                        ipaddrconfirmchange = download_ipaddr_ipservice(ipaddrconfirmchange,
-                                                                        confirmchangeurl,
+                        ipaddrconfirmchange = download_ipaddr_ipservice(confirmchangeurl,
                                                                         db,
                                                                         urlnr,
                                                                         settings.unsafehttp,
                                                                         settings.silentmode,
                                                                         &httpcodeconfirmchange);
+
+                        if (!ipaddrconfirmchange ) {
+                            if (!settings.silentmode) {
+                                print_dt_error("Error: additional confirm ip address service returned NULL.\n");
+                            }
+
+                            free(ipaddrconfirmchange);
+                            exit(EXIT_FAILURE);
+                            //continue
+                        }
+
                         parse_httpcode_status(httpcodeconfirmchange, db, urlnr);
 
                         if (is_valid_ipv4_addr(ipaddrconfirmchange) != 1) {
@@ -864,6 +925,28 @@ int main(int argc, char **argv)
                         }
                 }
 
+                char cmdposthook[MAXLENPATHPOSTHOOK + 1];
+                if (strchr(ipaddrnow, '"') != NULL) {
+                        if (!settings.silentmode) {
+                                print_dt_error("Error: quote(s) in ip address.\n");
+                        }
+
+                        exit(EXIT_FAILURE);
+                } else if (strchr(argv[settings.argnposthook], '"') != NULL) {
+                        if (!settings.silentmode) {
+                                print_dt_error("Error: quote in posthook command.\n");
+                        }
+
+                        exit(EXIT_FAILURE);
+                }
+
+                if (is_valid_ipv4_addr(ipaddrnow) != 1) {
+                        if (!settings.silentmode) {
+                                print_dt_error("Error: Got invalid IPv4 address.\n");
+                        }
+                        exit(EXIT_FAILURE);
+                }
+
                 if (settings.verbosemode) {
                         printf("Execute posthook command with \"%s\" as argument.\n", ipaddrnow);
                 }
@@ -875,21 +958,6 @@ int main(int argc, char **argv)
                                         // Show current ip address.
                                         printf("%s", ipaddrnow);
                                 }
-                        }
-
-                        exit(EXIT_FAILURE);
-                }
-
-                char cmdposthook[MAXLENPATHPOSTHOOK + 1];
-                if (strchr(ipaddrnow, '"') != NULL) {
-                        if (!settings.silentmode) {
-                                print_dt_error("Error: quote(s) in ip address.\n");
-                        }
-
-                        exit(EXIT_FAILURE);
-                } else if (strchr(argv[settings.argnposthook], '"') != NULL) {
-                        if (!settings.silentmode) {
-                                print_dt_error("Error: quote in posthook command.\n");
                         }
 
                         exit(EXIT_FAILURE);

@@ -1,6 +1,6 @@
 LDLIBS = -lcurl -lsqlite3
-CFLAGS = -O3 -std=c99 -fstack-protector-all
-CDBFLAGS = -O0 -g -std=c99 -fstack-protector-all
+CFLAGS = -std=c99 -fstack-protector-all
+CDBFLAGS = -O0 -g -Wall -Wextra -Werror -Wpedantic -std=c99 -fstack-protector-all
 build:
 	gcc main.c db.c $(LDLIBS) $(CFLAGS) -o ipaddressexpress
 
