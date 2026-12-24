@@ -121,15 +121,25 @@ void print_detected_difference(char * ipaddrnow, char * ipaddrconfirm, const cha
  */
 int is_valid_ipv4_addr(char *ipv4addr)
 {
-        if (!ipv4addr || strlen(ipv4addr) > 15) { // Max "255.255.255.255\0" = 16 chars
+        if (!ipv4addr) {
+                return 0;
+        }
+
+        // Min. "1.1.1.1" = 7 chars, 8 with \0
+        // Max. "255.255.255.255" = 15 chars, 16 with \0
+        int lenipv4addr = strlen(ipv4addr);
+        if (lenipv4addr < 7 || lenipv4addr > 15) {
+                return 0;
+        }
+
+        if (strspn(ipv4addr, ".0123456789") != strlen(ipv4addr)) {
+                fprintf(stderr, "Found unexcepted characters in returned IPv4 address.");
                 return 0;
         }
 
         struct sockaddr_in sa;
-        // inet_pton returns bytes parsed (usually 4 or 5 for IPv4), or -1 on error
         int result = inet_pton(AF_INET, ipv4addr, &(sa.sin_addr));
         return (result > 0) ? 1 : 0;
-        //return result;
 }
 
 /**
@@ -688,9 +698,10 @@ int main(int argc, char **argv)
                 add_ipservice(db, 5, "https://checkip.amazonaws.com/", false, PROTOCOLHTTPS, 1, settings.verbosemode);
                 // Dns does not response anymore, api seems gone
                 add_ipservice(db, 6, "https://bot.whatismyipaddress.com/", true, PROTOCOLHTTPS, 2, settings.verbosemode);
-                add_ipservice(db, 7, "https://secure.informaction.com/ipecho/", false, PROTOCOLHTTPS, 1, settings.verbosemode);
+                add_ipservice(db, 7, "https://secure.informaction.com/ipecho/", true, PROTOCOLHTTPS, 1, settings.verbosemode);
                 add_ipservice(db, 8, "https://l2.io/ip", false, PROTOCOLHTTPS, 1, settings.verbosemode);
-                add_ipservice(db, 9, "https://www.trackip.net/ip", false, PROTOCOLHTTPS, 1, settings.verbosemode);
+                // Timedout
+                add_ipservice(db, 9, "https://www.trackip.net/ip", true, PROTOCOLHTTPS, 1, settings.verbosemode);
                 // Has https connect error.
                 add_ipservice(db, 10, "https://ip4.seeip.org/", true, PROTOCOLHTTPS, 2, settings.verbosemode);
                 // Page not found:
@@ -926,19 +937,15 @@ int main(int argc, char **argv)
                 }
 
                 char cmdposthook[MAXLENPATHPOSTHOOK + 1];
-                if (strchr(ipaddrnow, '"') != NULL) {
-                        if (!settings.silentmode) {
-                                print_dt_error("Error: quote(s) in ip address.\n");
-                        }
-
-                        exit(EXIT_FAILURE);
-                } else if (strchr(argv[settings.argnposthook], '"') != NULL) {
+                /*
+                if (strchr(argv[settings.argnposthook], '"') != NULL) {
                         if (!settings.silentmode) {
                                 print_dt_error("Error: quote in posthook command.\n");
                         }
 
                         exit(EXIT_FAILURE);
                 }
+                */
 
                 if (is_valid_ipv4_addr(ipaddrnow) != 1) {
                         if (!settings.silentmode) {
