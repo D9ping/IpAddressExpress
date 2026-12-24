@@ -15,6 +15,5 @@
   owner /opt/IpAddressExpress/ r,
   owner /opt/IpAddressExpress/ipaddressexpress.db rwk,
   owner /opt/IpAddressExpress/ipaddressexpress.db-journal rw,
-  owner /tmp/tempip.txt rw,
 
 }

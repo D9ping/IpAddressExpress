@@ -1,7 +1,6 @@
 ![IpAddressExpress logo](docs/logo.png?raw=true "IpAddressExpress")
 
 [<img src="https://img.shields.io/github/issues/D9ping/IpAddressExpress.svg?style=flat-square" alt="Open issues" />](https://github.com/D9ping/IpAddressExpress/issues) 
-[![Build Status](https://travis-ci.org/D9ping/IpAddressExpress.svg?branch=master)](https://travis-ci.org/D9ping/IpAddressExpress)
 ### Why use IpAddressExpress?
 Compared to shell scripts for figuring out the public IPv4 address IpAddressExpress will  
 securely and more reliable detect the current public IPv4 address than using a single public ip service.
